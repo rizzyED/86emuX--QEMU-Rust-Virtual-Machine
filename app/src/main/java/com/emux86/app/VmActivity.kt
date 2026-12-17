@@ -201,11 +201,7 @@ class VmActivity : Activity() {
         super.onConfigurationChanged(config)
         resizeSoon()
     }
-    
-    override fun onMovedToDisplay(displayId: Int, config: Configuration) {
-        super.onMovedToDisplay(displayId, config)
-        resizeSoon()
-    }
+
     private fun hideBars() = window.insetsController?.run {
         systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         hide(WindowInsets.Type.systemBars())
