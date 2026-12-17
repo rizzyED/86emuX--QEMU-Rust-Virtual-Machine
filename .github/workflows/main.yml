@@ -1,0 +1,65 @@
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install QEMU and test tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 seabios ovmf isolinux syslinux-common \
+            xorriso busybox-static cpio zstd kmod linux-image-virtual
+          pip install patchelf==0.17.2.4
+      - name: Test engine packaging
+        run: python3 tools/test_fetch_engine.py
+      - name: Build a test ISO
+        run: sudo sh tools/make_test_iso.sh /tmp/test.iso && sudo chmod a+r /tmp/test.iso
+      - name: Test the core by booting it
+        working-directory: core
+        env:
+          EMUX_TEST_ISO: /tmp/test.iso
+          EMUX_FIRMWARE: /tmp/fw
+        run: |
+          mkdir -p /tmp/fw
+          cp -L /usr/share/seabios/*.bin /usr/share/qemu/*.bin /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd /tmp/fw/
+          cargo test --locked -- --test-threads=1
+
+  apk:
+    needs: test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Build the Rust core for Android
+        working-directory: core
+        run: |
+          rustup target add aarch64-linux-android
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android30-clang"
+          export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+          cargo build --release --locked --target aarch64-linux-android
+          install -D target/aarch64-linux-android/release/libemux_core.so ../app/src/main/jniLibs/arm64-v8a/libemux_core.so
+      - name: Add the x86 engine
+        run: |
+          pip install patchelf==0.17.2.4
+          python3 tools/fetch_engine.py
+      - name: Build the app
+        run: bash gradlew --no-daemon assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 86emuX-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+      - name: Android lint (advice only)
+        if: always()
+        continue-on-error: true
+        run: bash gradlew --no-daemon lintDebug
